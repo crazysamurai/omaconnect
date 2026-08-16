@@ -1,0 +1,2 @@
+- Nothing Phone 2a Plus: 6af4e27ac77842aaa9c4b298873b05f6 on 192.168.1.38 via LAN (paired and reachable)
+1 device found

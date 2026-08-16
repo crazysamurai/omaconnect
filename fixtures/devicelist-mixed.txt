@@ -1,0 +1,5 @@
+- Nothing Phone 2a Plus: 6af4e27ac77842aaa9c4b298873b05f6 on 192.168.1.38 via LAN (paired and reachable)
+- Old Phone: abc123def456 on 192.168.1.5 via LAN (paired)
+- Unknown Phone: def456789abc on 192.168.1.77 via LAN (reachable)
+- Stranger: 999999999999 on 192.168.1.90 via LAN (unpaired)
+4 devices found

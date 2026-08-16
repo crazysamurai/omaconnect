@@ -1,0 +1,55 @@
+‣ Type=signal  Endian=l  Flags=1  Version=1 Cookie=100  Timestamp="Sun 2026-08-16 10:30:00.000000 UTC"
+  Sender=org.kde.kdeconnect  Path=/modules/kdeconnect/devices/6af4e27ac77842aaa9c4b298873b05f6  Interface=org.kde.kdeconnect.device  Member=reachableChanged
+  MESSAGE "b" {
+          BOOLEAN false;
+  };
+
+‣ Type=signal  Endian=l  Flags=1  Version=1 Cookie=101  Timestamp="Sun 2026-08-16 10:30:01.000000 UTC"
+  Sender=org.kde.kdeconnect  Path=/modules/kdeconnect/devices/6af4e27ac77842aaa9c4b298873b05f6  Interface=org.kde.kdeconnect.device  Member=pairStateChanged
+  MESSAGE "i" {
+          INT32 1;
+  };
+
+‣ Type=signal  Endian=l  Flags=1  Version=1 Cookie=102  Timestamp="Sun 2026-08-16 10:30:02.000000 UTC"
+  Sender=org.kde.kdeconnect  Path=/modules/kdeconnect/devices/6af4e27ac77842aaa9c4b298873b05f6  Interface=org.kde.kdeconnect.device  Member=pairingFailed
+  MESSAGE "s" {
+          STRING "canceled";
+  };
+
+‣ Type=signal  Endian=l  Flags=1  Version=1 Cookie=103  Timestamp="Sun 2026-08-16 10:30:03.000000 UTC"
+  Sender=org.kde.kdeconnect  Path=/modules/kdeconnect/devices/6af4e27ac77842aaa9c4b298873b05f6  Interface=org.kde.kdeconnect.device  Member=nameChanged
+  MESSAGE "s" {
+          STRING "Nothing Phone 2a Plus";
+  };
+
+‣ Type=signal  Endian=l  Flags=1  Version=1 Cookie=104  Timestamp="Sun 2026-08-16 10:30:04.000000 UTC"
+  Sender=org.kde.kdeconnect  Path=/modules/kdeconnect/devices/6af4e27ac77842aaa9c4b298873b05f6/battery  Interface=org.kde.kdeconnect.device.battery  Member=refreshed
+  MESSAGE "bi" {
+          BOOLEAN true;
+          INT32 80;
+  };
+
+‣ Type=signal  Endian=l  Flags=1  Version=1 Cookie=105  Timestamp="Sun 2026-08-16 10:30:05.000000 UTC"
+  Sender=org.kde.kdeconnect  Path=/modules/kdeconnect  Interface=org.kde.kconnect.daemon  Member=pairingRequestsChanged
+  MESSAGE "" {
+  };
+
+‣ Type=signal  Endian=l  Flags=1  Version=1 Cookie=106  Timestamp="Sun 2026-08-16 10:30:06.000000 UTC"
+  Sender=org.kde.kdeconnect  Path=/modules/kdeconnect/devices/999999999999  Interface=org.kde.kdeconnect.device  Member=reachableChanged
+  MESSAGE "b" {
+          BOOLEAN true;
+  };
+
+‣ Type=signal  Endian=l  Flags=1  Version=1 Cookie=107  Timestamp="Sun 2026-08-16 10:30:07.000000 UTC"
+  Sender=org.freedesktop.DBus  Path=/org/freedesktop/DBus  Interface=org.freedesktop.DBus  Member=NameOwnerChanged
+  MESSAGE "sss" {
+          STRING "org.kde.kdeconnect";
+          STRING ":1.183";
+          STRING "";
+  };
+
+‣ Type=method_call  Endian=l  Flags=0  Version=1 Cookie=2  Timestamp="Sun 2026-08-16 10:30:08.000000 UTC"
+  Sender=:1.184  Destination=org.kde.kdeconnect  Path=/modules/kdeconnect/devices/6af4e27ac77842aaa9c4b298873b05f6/ping  Interface=org.kde.kdeconnect.device.ping  Member=sendPing
+  UniqueName=:1.184
+  MESSAGE "" {
+  };

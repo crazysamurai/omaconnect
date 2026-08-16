@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "samurai.omaconnect",
+  "name": "omaconnect",
+  "version": "1.0.0",
+  "author": "Samurai",
+  "description": "KDE Connect phone manager: pairing, battery, ring/ping, file sharing, clipboard push, SMS",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Phone",
+    "description": "KDE Connect phone management",
+    "category": "Network",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

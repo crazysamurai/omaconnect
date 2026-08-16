@@ -1,0 +1,5 @@
+# ADR-0001: Live events come from a D-Bus signal monitor, not `kdeconnect-cli --monitor`
+
+The original spec assumed a long-running `kdeconnect-cli --monitor` stream. The flag does not exist in kdeconnect 26.04.3-1 (rejected by the parser, absent from `--help-all` and the binary's strings), so the plugin streams live events by running `busctl --user monitor org.kde.kdeconnect.daemon` as a subprocess and parsing its multi-line records — daemon `deviceAdded/deviceRemoved/deviceVisibilityChanged/pairingRequestsChanged`, device `reachableChanged/pairStateChanged/pairingFailed/nameChanged`, and battery `refreshed`/`PropertiesChanged`. A ~30s `kdeconnect-cli --list-devices` poll backs it up as truth and recovery.
+
+Rejected alternatives: pure polling (can't surface phone-initiated pairing requests, lags battery, spawns a subprocess every few seconds) and D-Bus calls only (no change — events are signals regardless). Quickshell 0.3.0 has no generic D-Bus module, so the subprocess stream is the only native-to-the-plugin live path.

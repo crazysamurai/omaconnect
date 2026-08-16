@@ -198,10 +198,33 @@ test("parseBatteryGet tolerates missing lines", () => {
   assert.equal(out.isCharging, undefined)
 })
 
+test("sectionLabel maps sections to display text", () => {
+  assert.equal(Model.sectionLabel("pending"), "PAIRING")
+  assert.equal(Model.sectionLabel("reachable"), "REACHABLE")
+  assert.equal(Model.sectionLabel("offline"), "OFFLINE")
+  assert.equal(Model.sectionLabel("discovered"), "DISCOVERED")
+  assert.equal(Model.sectionLabel("weird"), "WEIRD")
+})
+
 test("pendingAction and withPendingAction set and clear", () => {
   let actions = Model.withPendingAction({}, "abc", "ring")
   assert.equal(Model.pendingAction(actions, "abc"), "ring")
   actions = Model.withPendingAction(actions, "abc", "")
   assert.equal(Model.pendingAction(actions, "abc"), "")
   assert.deepEqual(actions, {})
+})
+
+test("groupState groups straight from the state map", () => {
+  const id = "6af4e27ac77842aaa9c4b298873b05f6"
+  let state = Model.reduceDeviceState({}, {
+    kind: "poll",
+    rows: Model.parseDeviceList(fixture("devicelist-single.txt"))
+  })
+  state = Model.reduceDeviceState(state, { kind: "batteryRefreshed", deviceId: id, charge: 81, charging: true })
+  const groups = Model.groupState(state)
+  assert.equal(groups.reachable.length, 1)
+  assert.equal(groups.reachable[0].id, id)
+  assert.equal(groups.reachable[0].charge, 81)
+  assert.equal(groups.charging, undefined) // groups are the four device buckets
+  assert.equal(groups.offline.length, 0)
 })

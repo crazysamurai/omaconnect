@@ -249,6 +249,29 @@ function cloneMap(map) {
   return next
 }
 
+function mapValues(map) {
+  var out = []
+  for (var key in map || {}) out.push(map[key])
+  return out
+}
+
+// Four-state grouping straight from the state map (reachable/offline/
+// pending/discovered), so Panel.qml never builds the intermediate array.
+function groupState(state) {
+  return groupDevices(mapValues(state))
+}
+
+var SECTION_LABELS = {
+  pending: "PAIRING",
+  reachable: "REACHABLE",
+  offline: "OFFLINE",
+  discovered: "DISCOVERED"
+}
+
+function sectionLabel(section) {
+  return SECTION_LABELS[section] || String(section || "").toUpperCase()
+}
+
 function pendingAction(actions, deviceId) {
   return deviceId && actions && actions[deviceId] ? actions[deviceId] : ""
 }
@@ -273,6 +296,9 @@ if (typeof module !== "undefined") {
     groupDevices: groupDevices,
     parseBatteryGet: parseBatteryGet,
     cloneMap: cloneMap,
+    mapValues: mapValues,
+    groupState: groupState,
+    sectionLabel: sectionLabel,
     pendingAction: pendingAction,
     withPendingAction: withPendingAction
   }

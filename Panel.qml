@@ -102,7 +102,7 @@ Panel {
     id: pollTimer
     interval: 30000
     repeat: true
-    running: root.componentComplete
+    running: true
     triggeredOnStart: true
     onTriggered: root.pollNow()
   }
@@ -169,7 +169,7 @@ Panel {
   Process {
     id: watcherProc
     command: ["inotifywait", "-m", "-e", "close_write", "-e", "moved_to", "--format", "%f", root.inboxPath]
-    running: root.componentComplete
+    running: true
     stdout: SplitParser {
       splitMarker: "\n"
       onRead: root.handleInboxEvent
@@ -725,7 +725,7 @@ Panel {
                   color: root.bar.foreground
                   placeholderTextColor: Qt.darker(root.bar.foreground, 1.5)
                   background: Rectangle {
-                    radius: Style.spacing.popupRadius
+                    radius: Style.cornerRadius
                     color: root.selectedFill
                     border.color: root.cursorActive && root.smsOpen && root.smsIndex === 0
                       ? root.bar.foreground : "transparent"
@@ -744,7 +744,7 @@ Panel {
                   color: root.bar.foreground
                   placeholderTextColor: Qt.darker(root.bar.foreground, 1.5)
                   background: Rectangle {
-                    radius: Style.spacing.popupRadius
+                    radius: Style.cornerRadius
                     color: root.selectedFill
                     border.color: root.cursorActive && root.smsOpen && root.smsIndex === 1
                       ? root.bar.foreground : "transparent"

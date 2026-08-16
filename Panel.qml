@@ -56,6 +56,11 @@ Panel {
     return "Phone · no devices"
   }
 
+  // The bar sizes each widget slot from the widget root's implicit size.
+  // Delegate that to the button so the slot matches the bar icon.
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
+
   // ---------------------------------------------------------- monitor
 
   property int monitorBackoff: 5000

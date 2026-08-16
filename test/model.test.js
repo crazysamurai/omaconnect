@@ -58,6 +58,14 @@ test("parseMonitorRecord drops non-kconnect traffic", () => {
   assert.equal(events[8], null) // method_call sendPing
 })
 
+test("parseMonitorRecord maps mprisremote changes to a refresh trigger", () => {
+  const events = Model.splitRecords(fixture("monitor-mpris.txt")).map(Model.parseMonitorRecord)
+  assert.deepEqual(events, [{
+    kind: "mprisChanged",
+    deviceId: "6af4e27ac77842aaa9c4b298873b05f6"
+  }])
+})
+
 test("parseDeviceList parses a single reachable device", () => {
   const rows = Model.parseDeviceList(fixture("devicelist-single.txt"))
   assert.equal(rows.length, 1)
@@ -196,6 +204,36 @@ test("parseBatteryGet tolerates missing lines", () => {
   const out = Model.parseBatteryGet("i 80", ["charge", "isCharging"])
   assert.equal(out.charge, 80)
   assert.equal(out.isCharging, undefined)
+})
+
+test("parseGetProperties maps strings with spaces and booleans", () => {
+  const out = Model.parseGetProperties(
+    's "HUGE LIGHT BUFFS AND NERFS! WoT 2.4"\ns "QuickyBaby"\nb true\ns "file:///tmp/art.jpg"',
+    ["title", "artist", "isPlaying", "artUrl"]
+  )
+  assert.equal(out.title, "HUGE LIGHT BUFFS AND NERFS! WoT 2.4")
+  assert.equal(out.artist, "QuickyBaby")
+  assert.equal(out.isPlaying, true)
+  assert.equal(out.artUrl, "file:///tmp/art.jpg")
+})
+
+test("withMpris normalizes a parsed snapshot", () => {
+  const state = Model.withMpris({}, "abc123", {
+    title: "Song",
+    artist: "Band",
+    isPlaying: true,
+    artUrl: "file:///tmp/art.jpg"
+  })
+  assert.deepEqual(state.abc123, {
+    title: "Song",
+    artist: "Band",
+    isPlaying: true,
+    artUrl: "file:///tmp/art.jpg"
+  })
+  const cleared = Model.withMpris(state, "abc123", { title: "", artist: "", isPlaying: false, artUrl: "" })
+  assert.equal(cleared.abc123.title, "")
+  assert.equal(cleared.abc123.isPlaying, false)
+  assert.equal(cleared.abc123.artUrl, "")
 })
 
 test("sectionLabel maps sections to display text", () => {

@@ -35,14 +35,7 @@ Panel {
   readonly property bool hasPending: pendingDevices.length > 0
   readonly property var selectedDevice: selectedDeviceId ? (devices[selectedDeviceId] || null) : null
 
-  readonly property string icon: {
-    if (hasPending) return "󰁈" // nf-md-cellphone_cog
-    if (primaryDevice) {
-      if (primaryDevice.charge >= 0) return primaryDevice.charging ? "󰋙" : "󰂃" // battery_charging / battery
-      return "󰂛" // nf-md-cellphone
-    }
-    return "󰂛"
-  }
+  readonly property string icon: "" // nf-fa-connectdevelop
 
   function barTooltip() {
     if (hasPending) return "Pairing request from " + pendingDevices[0].name
@@ -89,6 +82,10 @@ Panel {
   function handleMonitorChunk(chunk) {
     var event = Model.parseMonitorRecord(String(chunk || "").split("\n"))
     if (!event) return
+    if (event.kind === "mprisChanged") {
+      root.fetchMpris(event.deviceId)
+      return
+    }
     devices = Model.reduceDeviceState(devices, event)
     // Daemon-level signals carry no device id; they mean "the device set may
     // have changed", so nudge a poll instead of trying to decode them.
@@ -165,6 +162,62 @@ Panel {
       charge: parsed.charge === undefined ? 0 : parsed.charge,
       charging: parsed.isCharging === undefined ? false : parsed.isCharging
     })
+  }
+
+  // ----------------------------------------------------------- now playing
+
+  // Now Playing state lives apart from the device rows: the 30s poll would
+  // otherwise wipe it. The mprisremote plugin re-broadcasts every change as a
+  // no-arg propertiesChanged signal, which the monitor turns into a
+  // fetchMpris call; the daemon's get-property is the single source of truth.
+  property var mpris: ({})
+  property string mprisDeviceId: ""
+
+  readonly property var selectedMpris: selectedDeviceId ? (mpris[selectedDeviceId] || {}) : ({})
+  readonly property string mprisTitle: String(selectedMpris.title || "")
+  readonly property string mprisArtist: String(selectedMpris.artist || "")
+  readonly property string mprisArtUrl: String(selectedMpris.artUrl || "")
+  readonly property bool mprisIsPlaying: !!selectedMpris.isPlaying
+  readonly property bool mprisActive: mprisTitle !== ""
+
+  Process {
+    id: mprisProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.applyMpris(String(text || ""))
+    }
+  }
+
+  function fetchMpris(deviceId) {
+    if (!deviceId) return
+    mprisDeviceId = deviceId
+    mprisProc.command = [
+      "busctl", "--user", "get-property", "org.kde.kdeconnect",
+      "/modules/kdeconnect/devices/" + deviceId + "/mprisremote",
+      "org.kde.kdeconnect.device.mprisremote",
+      "title", "artist", "isPlaying", "localAlbumArtUrl"
+    ]
+    if (!mprisProc.running) mprisProc.running = true
+  }
+
+  function applyMpris(raw) {
+    var id = mprisDeviceId
+    if (!id) return
+    var parsed = Model.parseGetProperties(raw, ["title", "artist", "isPlaying", "artUrl"])
+    if (parsed.title === undefined && parsed.artist === undefined && parsed.isPlaying === undefined) return
+    mpris = Model.withMpris(mpris, id, parsed)
+  }
+
+  // One-shot media control; the phone answers with a state update that the
+  // monitor picks up and turns back into a fetchMpris.
+  function mprisControl(action) {
+    var id = selectedDeviceId
+    if (!id) return
+    Quickshell.execDetached([
+      "busctl", "--user", "call", "org.kde.kdeconnect",
+      "/modules/kdeconnect/devices/" + id + "/mprisremote",
+      "org.kde.kdeconnect.device.mprisremote", "sendAction", "s", action
+    ])
   }
 
   // --------------------------------------------------------- inbox watch
@@ -254,15 +307,6 @@ Panel {
       "/modules/kdeconnect/devices/" + deviceId,
       "org.kde.kdeconnect.device", "cancelPairing"
     ], "pairing")
-  }
-
-  function sendSms(deviceId, number, message) {
-    var n = String(number || "").trim()
-    var m = String(message || "").trim()
-    if (!deviceId || !n || !m) return
-    runDetached(deviceId, [
-      "kdeconnect-cli", "-d", deviceId, "--send-sms", m, "--destination", n
-    ], "sms")
   }
 
   function shareFiles(deviceId) {
@@ -381,7 +425,6 @@ Panel {
   property string focusSection: "reachable"
   property int selectedIndex: 0
   property int detailIndex: 0
-  property int smsIndex: 0
   property bool actionFocused: false
 
   function firstVisibleSection() {
@@ -440,71 +483,64 @@ Panel {
     selectedDeviceId = deviceId
     detailIndex = 0
     cursorActive = true
+    root.fetchMpris(deviceId)
   }
 
   function backToList() {
     selectedDeviceId = ""
-    smsOpen = false
     cursorActive = true
   }
 
   // ------------------------------------------------------- detail model
 
-  property bool smsOpen: false
-  property string smsNumber: ""
-  property string smsMessage: ""
-
   readonly property var detailActions: {
     var actions = []
     if (selectedDevice) {
-      actions.push({ id: "ring", label: "Ring", icon: "󰨩", tooltip: "Ring the phone" })
-      actions.push({ id: "ping", label: "Ping", icon: "󰈹", tooltip: "Send a ping" })
-      actions.push({ id: "share", label: "Share", icon: "󰈌", tooltip: "Send files" })
-      actions.push({ id: "clipboard", label: "Clipboard", icon: "󰊫", tooltip: "Push clipboard to phone" })
-      actions.push({ id: "sms", label: "SMS", icon: "󰣈", tooltip: "Send a text message" })
-      actions.push({ id: "unpair", label: "Unpair", icon: "󰬪", tooltip: "Stop trusting this device" })
+      actions.push({ id: "clipboard", label: "Clipboard", icon: "" })
+      actions.push({ id: "share", label: "Share", icon: "" })
+      actions.push({ id: "ping", label: "Ping", icon: "󰂞" })
+      actions.push({ id: "find", label: "Find device", icon: "" })
     }
     return actions
   }
 
+  function batteryDetailText() {
+    if (!selectedDevice) return ""
+    if (selectedDevice.charge >= 0)
+      return selectedDevice.charge + "%" + (selectedDevice.charging ? " · Charging" : " · Discharging")
+    return selectedDevice.reachable ? "Reachable" : "Offline"
+  }
+
   function runDetailAction(actionId) {
     if (!selectedDeviceId) return
-    if (actionId === "ring") ringDevice(selectedDeviceId)
-    else if (actionId === "ping") pingDevice(selectedDeviceId)
+    if (actionId === "clipboard") pushClipboard(selectedDeviceId)
     else if (actionId === "share") shareFiles(selectedDeviceId)
-    else if (actionId === "clipboard") pushClipboard(selectedDeviceId)
-    else if (actionId === "sms") { smsOpen = true; smsIndex = 0 }
-    else if (actionId === "unpair") { unpairDevice(selectedDeviceId); backToList() }
+    else if (actionId === "ping") pingDevice(selectedDeviceId)
+    else if (actionId === "find") ringDevice(selectedDeviceId)
   }
 
   // ------------------------------------------------------ keyboard glue
 
   function activateCursor() {
     if (selectedDeviceId !== "") {
-      if (smsOpen) {
-        if (smsIndex === 2) { sendSms(selectedDeviceId, smsNumber, smsMessage); smsOpen = false }
-        return
-      }
       var action = detailActions[detailIndex]
       if (action) runDetailAction(action.id)
       return
     }
-    if (focusSection === "pending") {
-      var dev = focusDevice()
-      if (dev) openDetail(dev.id)
-      return
-    }
-    var d = focusDevice()
-    if (d) openDetail(d.id)
+    var dev = focusDevice()
+    if (dev) openDetail(dev.id)
   }
 
-  function moveDetailCursor(delta) {
-    if (smsOpen) {
-      var max = 2
-      smsIndex = Math.max(0, Math.min(max, smsIndex + delta))
-      return
+  function moveDetailCursor(dx, dy) {
+    if (dx !== 0 && dy !== 0) return
+    var stride = 2
+    if (dx !== 0) {
+      var col = detailIndex % stride
+      if ((dx > 0 && col === stride - 1) || (dx < 0 && col === 0)) return
+      detailIndex = Math.max(0, Math.min(detailActions.length - 1, detailIndex + dx))
+    } else if (dy !== 0) {
+      detailIndex = Math.max(0, Math.min(detailActions.length - 1, detailIndex + dy * stride))
     }
-    detailIndex = Math.max(0, Math.min(detailActions.length - 1, detailIndex + delta))
   }
 
   // ------------------------------------------------------------ panels
@@ -525,7 +561,6 @@ Panel {
   onOpenedChanged: {
     if (opened) {
       selectedDeviceId = ""
-      smsOpen = false
       cursorActive = false
       clampCursor()
     }
@@ -548,7 +583,6 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: root.icon
-    opacity: root.hasPending || root.primaryDevice ? 1.0 : 0.6
     tooltipText: root.barTooltip()
     onPressed: function(b) {
       if (b === Qt.RightButton) root.openDetail(root.primaryDevice ? root.primaryDevice.id : "")
@@ -571,15 +605,12 @@ Panel {
       anchors.fill: parent
       onMoveRequested: function(dx, dy) {
         if (!root.cursorActive) { root.cursorActive = true; return }
-        if (dy !== 0) {
-          if (root.selectedDeviceId !== "") root.moveDetailCursor(dy)
-          else root.moveCursor(dy)
-        }
+        if (root.selectedDeviceId !== "") root.moveDetailCursor(dx, dy)
+        else if (dy !== 0) root.moveCursor(dy)
       }
       onActivateRequested: if (root.cursorActive) root.activateCursor()
       onCloseRequested: {
-        if (root.smsOpen) root.smsOpen = false
-        else if (root.selectedDeviceId !== "") root.backToList()
+        if (root.selectedDeviceId !== "") root.backToList()
         else root.close()
       }
       onTabRequested: function(direction) { root.switchPanel(direction) }
@@ -602,11 +633,10 @@ Panel {
             id: heroIcon
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            text: root.primaryDevice && root.primaryDevice.charge >= 0 ? (root.primaryDevice.charging ? "󰋙" : "󰂃") : "󰂛"
+            text: "" // nf-fa-connectdevelop
             color: root.bar.foreground
             font.family: root.bar.fontFamily
             font.pixelSize: Style.font.display
-            opacity: root.primaryDevice ? 1.0 : 0.5
           }
 
           Column {
@@ -618,7 +648,7 @@ Panel {
             spacing: Style.space(2)
 
             Text {
-              text: root.primaryDevice ? root.primaryDevice.name : "Phone"
+              text: "Omaconnect"
               color: root.bar.foreground
               font.family: root.bar.fontFamily
               font.pixelSize: Style.font.title
@@ -627,17 +657,6 @@ Panel {
               width: parent.width
             }
 
-            Text {
-              id: heroStatus
-              text: root.heroStatusText()
-              color: Qt.darker(root.bar.foreground, 1.4)
-              font.family: root.bar.fontFamily
-              font.pixelSize: Style.font.caption
-              font.bold: true
-              font.letterSpacing: 1.2
-              elide: Text.ElideRight
-              width: parent.width
-            }
           }
         }
 
@@ -656,122 +675,184 @@ Panel {
               foreground: root.bar.foreground
             }
 
+            Text {
+              id: detailName
+              text: root.selectedDevice ? root.selectedDevice.name : "Device"
+              color: root.bar.foreground
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.title
+              font.bold: true
+              elide: Text.ElideRight
+              width: parent.width
+            }
+
             Item {
               width: parent.width
-              implicitHeight: Math.max(detailBattery.implicitHeight, detailActionsRow.implicitHeight)
+              implicitHeight: Math.max(batteryIcon.implicitHeight, batteryInfo.implicitHeight)
 
               Text {
-                id: detailBattery
+                id: batteryIcon
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.selectedDevice && root.selectedDevice.charge >= 0
-                  ? (root.selectedDevice.charging ? "󰋙" : "󰂃")
-                  : "󰂛"
+                text: root.selectedDevice && root.selectedDevice.charging ? "󰂄" : "󰁹" // nf-md-battery_charging / nf-md-battery
                 color: root.bar.foreground
                 font.family: root.bar.fontFamily
                 font.pixelSize: Style.font.heading
               }
 
               Text {
-                anchors.left: detailBattery.right
-                anchors.leftMargin: Style.space(8)
+                id: batteryInfo
+                anchors.left: batteryIcon.right
+                anchors.leftMargin: Style.space(10)
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.selectedDevice && root.selectedDevice.charge >= 0
-                  ? root.selectedDevice.charge + "%" + (root.selectedDevice.charging ? " · charging" : "")
-                  : (root.selectedDevice && root.selectedDevice.reachable ? "Reachable" : "Offline")
+                text: root.batteryDetailText()
                 color: Qt.darker(root.bar.foreground, 1.3)
                 font.family: root.bar.fontFamily
                 font.pixelSize: Style.font.bodySmall
+                font.bold: true
+                elide: Text.ElideRight
+                width: parent.width - batteryIcon.width - Style.space(10)
+              }
+            }
+
+            Grid {
+              id: detailActionGrid
+              width: parent.width
+              columns: 2
+              columnSpacing: Style.space(6)
+              rowSpacing: Style.space(6)
+
+              Repeater {
+                model: root.detailActions
+                DetailAction {
+                  required property var modelData
+                  required property int index
+                  width: (detailActionGrid.width - detailActionGrid.columnSpacing * (detailActionGrid.columns - 1))
+                    / detailActionGrid.columns
+                  iconText: modelData.icon
+                  labelText: modelData.label
+                  rowIndex: index
+                  onActivate: root.runDetailAction(modelData.id)
+                }
+              }
+            }
+
+            PanelSeparator {
+              foreground: root.bar.foreground
+            }
+
+            PanelSectionHeader {
+              text: "Now Playing"
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+            }
+
+            Text {
+              visible: !root.mprisActive
+              text: "Nothing is playing on this device"
+              color: Qt.darker(root.bar.foreground, 1.3)
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              elide: Text.ElideRight
+              width: parent.width
+            }
+
+            Item {
+              visible: root.mprisActive
+              width: parent.width
+              implicitHeight: Math.max(artBox.implicitHeight, npInfo.implicitHeight)
+
+              Rectangle {
+                id: artBox
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: Style.space(44)
+                height: Style.space(44)
+                radius: Style.cornerRadius
+                clip: true
+                color: Style.hoverFillFor(root.bar.foreground, Color.accent)
+
+                Image {
+                  anchors.fill: parent
+                  fillMode: Image.PreserveAspectCrop
+                  smooth: true
+                  source: root.mprisArtUrl
+                  visible: root.mprisArtUrl !== ""
+                }
+
+                Text {
+                  anchors.centerIn: parent
+                  visible: root.mprisArtUrl === ""
+                  text: "󰝰" // nf-md-music
+                  color: Qt.darker(root.bar.foreground, 1.3)
+                  font.family: root.bar.fontFamily
+                  font.pixelSize: Style.font.heading
+                }
+              }
+
+              Column {
+                id: npInfo
+                anchors.left: artBox.right
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Style.space(10)
+                spacing: Style.space(2)
+
+                Text {
+                  text: root.mprisTitle
+                  color: root.bar.foreground
+                  font.family: root.bar.fontFamily
+                  font.pixelSize: Style.font.body
+                  font.bold: true
+                  elide: Text.ElideRight
+                  width: parent.width
+                }
+
+                Text {
+                  visible: root.mprisArtist !== ""
+                  text: root.mprisArtist
+                  color: Qt.darker(root.bar.foreground, 1.3)
+                  font.family: root.bar.fontFamily
+                  font.pixelSize: Style.font.caption
+                  elide: Text.ElideRight
+                  width: parent.width
+                }
               }
             }
 
             Row {
-              id: detailActionsRow
-              width: parent.width
-              spacing: Style.space(8)
-              layoutDirection: Qt.RightToLeft
+              visible: root.mprisActive
+              anchors.horizontalCenter: parent.horizontalCenter
+              spacing: Style.space(12)
 
-              Repeater {
-                model: root.detailActions
-                PanelActionButton {
-                  required property var modelData
-                  required property int index
-                  iconText: modelData.icon
-                  tooltipText: modelData.label
-                  foreground: root.bar.foreground
-                  hoverColor: root.bar.foreground
-                  fontFamily: root.bar.fontFamily
-                  hasCursor: root.cursorActive && root.detailIndex === index && !root.smsOpen
-                  onHovered: function(isHovered) {
-                    if (isHovered) { root.cursorActive = true; root.detailIndex = index }
-                  }
-                  onClicked: root.runDetailAction(modelData.id)
-                }
+              PanelActionButton {
+                iconText: "󰓄" // nf-md-skip_previous
+                bordered: true
+                foreground: root.bar.foreground
+                hoverColor: root.bar.foreground
+                fontFamily: root.bar.fontFamily
+                fontSize: Style.font.iconLarge
+                onClicked: root.mprisControl("Previous")
               }
-            }
 
-            // ------------------------------ sms composer
-            Item {
-              visible: root.smsOpen
-              width: parent.width
-              implicitHeight: smsColumn.implicitHeight
+              PanelActionButton {
+                iconText: root.mprisIsPlaying ? "" : "" // nf-fa-pause / nf-fa-play
+                bordered: true
+                foreground: root.bar.foreground
+                hoverColor: root.bar.foreground
+                fontFamily: root.bar.fontFamily
+                fontSize: Style.font.iconLarge
+                onClicked: root.mprisControl("PlayPause")
+              }
 
-              Column {
-                id: smsColumn
-                width: parent.width
-                spacing: Style.space(8)
-
-                TextField {
-                  id: smsNumberField
-                  width: parent.width
-                  placeholderText: "Phone number"
-                  text: root.smsNumber
-                  font.family: root.bar.fontFamily
-                  font.pixelSize: Style.font.body
-                  color: root.bar.foreground
-                  placeholderTextColor: Qt.darker(root.bar.foreground, 1.5)
-                  background: Rectangle {
-                    radius: Style.cornerRadius
-                    color: root.selectedFill
-                    border.color: root.cursorActive && root.smsOpen && root.smsIndex === 0
-                      ? root.bar.foreground : "transparent"
-                    border.width: 1
-                  }
-                  onTextChanged: root.smsNumber = text
-                }
-
-                TextField {
-                  id: smsMessageField
-                  width: parent.width
-                  placeholderText: "Message"
-                  text: root.smsMessage
-                  font.family: root.bar.fontFamily
-                  font.pixelSize: Style.font.body
-                  color: root.bar.foreground
-                  placeholderTextColor: Qt.darker(root.bar.foreground, 1.5)
-                  background: Rectangle {
-                    radius: Style.cornerRadius
-                    color: root.selectedFill
-                    border.color: root.cursorActive && root.smsOpen && root.smsIndex === 1
-                      ? root.bar.foreground : "transparent"
-                    border.width: 1
-                  }
-                  onTextChanged: root.smsMessage = text
-                  onAccepted: if (root.smsNumber.length > 0) root.activateCursor()
-                }
-
-                PanelActionButton {
-                  iconText: "󰫑"
-                  tooltipText: "Send SMS"
-                  foreground: root.bar.foreground
-                  hoverColor: root.bar.foreground
-                  fontFamily: root.bar.fontFamily
-                  hasCursor: root.cursorActive && root.smsOpen && root.smsIndex === 2
-                  onHovered: function(isHovered) {
-                    if (isHovered) { root.cursorActive = true; root.smsIndex = 2 }
-                  }
-                  onClicked: root.activateCursor()
-                }
+              PanelActionButton {
+                iconText: "󰓃" // nf-md-skip_next
+                bordered: true
+                foreground: root.bar.foreground
+                hoverColor: root.bar.foreground
+                fontFamily: root.bar.fontFamily
+                fontSize: Style.font.iconLarge
+                onClicked: root.mprisControl("Next")
               }
             }
           }
@@ -862,16 +943,6 @@ Panel {
     }
   }
 
-  function heroStatusText() {
-    if (hasPending) return "PAIRING REQUEST"
-    if (primaryDevice) {
-      if (primaryDevice.charge >= 0) return primaryDevice.charging ? "CHARGING · " + primaryDevice.charge + "%" : primaryDevice.charge + "%"
-      return "REACHABLE"
-    }
-    if (offlineDevices.length > 0) return "OFFLINE"
-    return "NO DEVICES"
-  }
-
   // ------------------------------------------------------------------ row
 
   component DeviceRow: CursorSurface {
@@ -897,6 +968,7 @@ Panel {
     readonly property bool showActionButton: showPairButton && (rowMouse.containsMouse || rowSelected)
 
     hasCursor: rowSelected
+    bordered: true
     foreground: root.bar.foreground
     fill: root.hoverFill
     currentFill: root.selectedFill
@@ -944,12 +1016,7 @@ Panel {
 
       Text {
         id: deviceIcon
-        text: {
-          if (row.dev && row.dev.pending) return "󰁈"
-          if (row.sectionName === "reachable") return "󰂛"
-          if (row.sectionName === "offline") return "󰂛"
-          return "󰂛"
-        }
+        text: (row.dev && row.dev.pending) ? "󰥑" : "󰄜" // nf-md-cellphone_cog / nf-md-cellphone
         color: row.sectionName === "offline" ? Qt.darker(root.bar.foreground, 1.5) : root.bar.foreground
         font.family: root.bar.fontFamily
         font.pixelSize: Style.font.heading
@@ -995,7 +1062,7 @@ Panel {
 
         PanelActionButton {
           visible: row.sectionName === "pending" && row.dev && row.dev.pairState === 2
-          iconText: "󰌩"
+          iconText: "󰄬" // nf-md-check
           tooltipText: "Accept"
           foreground: root.bar.foreground
           hoverColor: root.bar.foreground
@@ -1005,7 +1072,7 @@ Panel {
 
         PanelActionButton {
           visible: row.sectionName === "pending" && row.dev && row.dev.pairState === 2
-          iconText: "󰜫"
+          iconText: "󰅖" // nf-md-close
           tooltipText: "Reject"
           foreground: root.bar.foreground
           hoverColor: root.bar.foreground
@@ -1015,7 +1082,7 @@ Panel {
 
         PanelActionButton {
           visible: row.sectionName === "pending" && row.dev && row.dev.pairState === 1
-          iconText: "󰬪"
+          iconText: "󰆴" // nf-md-delete
           tooltipText: "Cancel request"
           foreground: root.bar.foreground
           hoverColor: root.bar.foreground
@@ -1025,13 +1092,84 @@ Panel {
 
         PanelActionButton {
           visible: row.sectionName === "discovered"
-          iconText: "󰊔"
+          iconText: "󰐕" // nf-md-plus
           tooltipText: "Pair"
           foreground: root.bar.foreground
           hoverColor: root.bar.foreground
           fontFamily: root.bar.fontFamily
           onClicked: { var id = row.dev.id; root.pairDevice(id) }
         }
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ device row
+
+  // One action in the device detail screen's action row — icon plus label in
+  // a bordered box, sharing the row's width so it stays on a single line at
+  // any panel width. No tooltip; the label is always visible.
+  component DetailAction: CursorSurface {
+    id: act
+    required property string iconText
+    required property string labelText
+    required property int rowIndex
+
+    readonly property bool rowSelected: root.cursorActive && root.selectedDeviceId !== "" && root.detailIndex === rowIndex
+
+    signal activate()
+
+    hasCursor: rowSelected
+    bordered: true
+    foreground: root.bar.foreground
+    fill: root.hoverFill
+    currentFill: root.selectedFill
+
+    implicitHeight: actContent.implicitHeight + Style.spacing.rowPaddingX
+
+    MouseArea {
+      id: actMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+
+      onContainsMouseChanged: if (containsMouse) {
+        root.cursorActive = true
+        root.detailIndex = act.rowIndex
+      }
+
+      onClicked: act.activate()
+    }
+
+    Item {
+      id: actContent
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.leftMargin: Style.space(8)
+      anchors.rightMargin: Style.space(8)
+      implicitHeight: Math.max(actIcon.implicitHeight, actLabel.implicitHeight)
+
+      Text {
+        id: actIcon
+        text: act.iconText
+        color: root.bar.foreground
+        font.family: root.bar.fontFamily
+        font.pixelSize: Style.font.heading
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      Text {
+        id: actLabel
+        text: act.labelText
+        color: root.bar.foreground
+        font.family: root.bar.fontFamily
+        font.pixelSize: Style.font.body
+        elide: Text.ElideRight
+        anchors.left: actIcon.right
+        anchors.leftMargin: Style.space(6)
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
       }
     }
   }

@@ -1,0 +1,4 @@
+‣ Type=signal  Endian=l  Flags=1  Version=1 Cookie=108  Timestamp="Sun 2026-08-16 10:30:09.000000 UTC"
+  Sender=org.kde.kdeconnect  Path=/modules/kdeconnect/devices/6af4e27ac77842aaa9c4b298873b05f6/mprisremote  Interface=org.kde.kdeconnect.device.mprisremote  Member=propertiesChanged
+  MESSAGE "" {
+  };

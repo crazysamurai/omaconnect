@@ -95,6 +95,14 @@ function parseMonitorRecord(lines) {
     return { kind: "batteryRefreshed", deviceId: deviceId, charging: !!values[0], charge: Number(values[1]) || 0 }
   }
 
+  // The mprisremote plugin re-broadcasts the whole current-player state as a
+  // no-arg signal whenever the phone reports a change; the state itself is
+  // re-read with a get-property. These events only trigger a refresh.
+  if (iface === "org.kde.kdeconnect.device.mprisremote"
+    && (member === "propertiesChanged" || member === "playingChanged")) {
+    return { kind: "mprisChanged", deviceId: deviceId }
+  }
+
   if (iface === "org.kde.kconnect.daemon") {
     if (member === "deviceAdded") return { kind: "deviceAdded", deviceId: "" }
     if (member === "deviceRemoved") return { kind: "deviceRemoved", deviceId: "" }
@@ -224,7 +232,7 @@ function groupDevices(rows) {
 }
 
 // "i 80\nb true" from `busctl get-property ... charge isCharging`
-function parseBatteryGet(text, names) {
+function parseGetProperties(text, names) {
   var out = {}
   var lines = toArray(String(text || "").split("\n"))
   toArray(names).forEach(function(name, index) {
@@ -239,6 +247,25 @@ function parseBatteryGet(text, names) {
     else out[name] = value
   })
   return out
+}
+
+function parseBatteryGet(text, names) {
+  return parseGetProperties(text, names)
+}
+
+// mpris state: deviceId -> { title, artist, isPlaying, artUrl }. Kept apart
+// from the device rows because the 30s poll would otherwise wipe it; only the
+// detail screen reads it.
+function withMpris(state, deviceId, parsed) {
+  var next = cloneMap(state || {})
+  if (!deviceId) return next
+  next[deviceId] = {
+    title: String(parsed.title || ""),
+    artist: String(parsed.artist || ""),
+    isPlaying: !!parsed.isPlaying,
+    artUrl: String(parsed.artUrl || "")
+  }
+  return next
 }
 
 // ------------------------------------------------------------------ utils
@@ -294,7 +321,9 @@ if (typeof module !== "undefined") {
     mergePoll: mergePoll,
     reduceDeviceState: reduceDeviceState,
     groupDevices: groupDevices,
+    parseGetProperties: parseGetProperties,
     parseBatteryGet: parseBatteryGet,
+    withMpris: withMpris,
     cloneMap: cloneMap,
     mapValues: mapValues,
     groupState: groupState,

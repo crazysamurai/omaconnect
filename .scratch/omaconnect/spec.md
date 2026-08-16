@@ -2,7 +2,7 @@
 
 Status: ready-for-agent
 
-> Implementation notes: scaffold done (manifest validated, enabled, live in the right bar section). Model.js done — parsers, reducer, grouping, `node --test` 15/15 green against real captured fixtures. Panel.qml not yet implemented.
+> Implementation notes: scaffold done (manifest validated, enabled, live in the right bar section). Model.js done — parsers, reducer, grouping, `node --test` 17/17 green against real captured fixtures. Panel.qml implemented and live — monitor (`busctl --user monitor`), 30s poll (`kdeconnect-cli --list-devices`), battery (`busctl get-property`), inbox watcher (`inotifywait ~/Phone`), pair/unpair/ring/ping/clipboard/sms/share, accept/reject pairing. Live-load verified: all subprocesses spawn in the running shell, no QML warnings. Awaiting interactive e2e (phone-side matrix) and pair round-trip.
 
 ## Problem Statement
 

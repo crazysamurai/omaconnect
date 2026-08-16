@@ -1,0 +1,22 @@
+‣ Type=signal  Endian=l  Flags=1  Version=1 Cookie=200  Timestamp="Sun 2026-08-16 10:31:00.000000 UTC"
+  Sender=org.kde.kdeconnect  Path=/modules/kdeconnect/devices/6af4e27ac77842aaa9c4b298873b05f6/notifications  Interface=org.kde.kdeconnect.device.notifications  Member=notificationPosted
+  MESSAGE "s" {
+          STRING "5";
+  };
+
+‣ Type=signal  Endian=l  Flags=1  Version=1 Cookie=201  Timestamp="Sun 2026-08-16 10:31:01.000000 UTC"
+  Sender=org.kde.kdeconnect  Path=/modules/kdeconnect/devices/6af4e27ac77842aaa9c4b298873b05f6/notifications  Interface=org.kde.kdeconnect.device.notifications  Member=notificationUpdated
+  MESSAGE "s" {
+          STRING "5";
+  };
+
+‣ Type=signal  Endian=l  Flags=1  Version=1 Cookie=202  Timestamp="Sun 2026-08-16 10:31:02.000000 UTC"
+  Sender=org.kde.kdeconnect  Path=/modules/kdeconnect/devices/6af4e27ac77842aaa9c4b298873b05f6/notifications  Interface=org.kde.kdeconnect.device.notifications  Member=notificationRemoved
+  MESSAGE "s" {
+          STRING "2";
+  };
+
+‣ Type=signal  Endian=l  Flags=1  Version=1 Cookie=203  Timestamp="Sun 2026-08-16 10:31:03.000000 UTC"
+  Sender=org.kde.kdeconnect  Path=/modules/kdeconnect/devices/6af4e27ac77842aaa9c4b298873b05f6/notifications  Interface=org.kde.kdeconnect.device.notifications  Member=allNotificationsRemoved
+  MESSAGE "" {
+  };

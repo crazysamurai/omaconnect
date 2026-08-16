@@ -95,6 +95,18 @@ function parseMonitorRecord(lines) {
     return { kind: "batteryRefreshed", deviceId: deviceId, charging: !!values[0], charge: Number(values[1]) || 0 }
   }
 
+  // The notifications plugin announces phone-notification lifecycle changes
+  // with the notification id; the row data is re-read with a get-property.
+  if (iface === "org.kde.kdeconnect.device.notifications") {
+    if (member === "notificationPosted" || member === "notificationUpdated"
+      || member === "notificationRemoved") {
+      return { kind: member, deviceId: deviceId, notificationId: String(values[0] || "") }
+    }
+    if (member === "allNotificationsRemoved") {
+      return { kind: "allNotificationsRemoved", deviceId: deviceId }
+    }
+  }
+
   // The mprisremote plugin re-broadcasts the whole current-player state as a
   // no-arg signal whenever the phone reports a change; the state itself is
   // re-read with a get-property. These events only trigger a refresh.
@@ -268,6 +280,79 @@ function withMpris(state, deviceId, parsed) {
   return next
 }
 
+// ------------------------------------------------------------ notifications
+
+// The `as` reply of activeNotifications, e.g. `as 4 "5" "4" "3" "2"`.
+function parseNotificationIds(text) {
+  var ids = []
+  var re = /"([^"]*)"/g
+  var match
+  while ((match = re.exec(String(text || "")))) ids.push(match[1])
+  return ids
+}
+
+// A single phone-notification row projected for QML.
+function notificationRow(props) {
+  return {
+    id: String(props.id || ""),
+    appName: String(props.appName || ""),
+    title: String(props.title || ""),
+    text: String(props.text || ""),
+    iconPath: String(props.iconPath || ""),
+    hasIcon: !!props.hasIcon,
+    dismissable: !!props.dismissable
+  }
+}
+
+// Add or update one notification for a device. New rows go to the front;
+// recency of the rendered list is enforced by sortNotifications.
+function withNotification(state, deviceId, id, props) {
+  var next = cloneMap(state || {})
+  if (!deviceId || !id) return next
+  var rows = (next[deviceId] || []).slice()
+  var row = notificationRow(props)
+  row.id = String(id || "")
+  var found = -1
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].id === id) { found = i; break }
+  }
+  if (found >= 0) rows[found] = row
+  else rows.unshift(row)
+  next[deviceId] = rows
+  return next
+}
+
+function withoutNotification(state, deviceId, id) {
+  var next = cloneMap(state || {})
+  if (!deviceId || !id) return next
+  var rows = (next[deviceId] || []).slice()
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].id === id) { rows.splice(i, 1); break }
+  }
+  next[deviceId] = rows
+  return next
+}
+
+function clearNotifications(state, deviceId) {
+  var next = cloneMap(state || {})
+  if (!deviceId) return next
+  next[deviceId] = []
+  return next
+}
+
+// kdeconnect notification ids are incrementing integers, so newest-first is a
+// numeric descending sort; non-numeric ids keep their relative order.
+function sortNotifications(list) {
+  var rows = (list || []).slice()
+  rows.sort(function(a, b) {
+    var na = Number(a.id)
+    var nb = Number(b.id)
+    if (!isFinite(na) || !isFinite(nb)) return 0
+    return nb - na
+  })
+  return rows
+}
+
 // ------------------------------------------------------------------ utils
 
 function cloneMap(map) {
@@ -324,6 +409,12 @@ if (typeof module !== "undefined") {
     parseGetProperties: parseGetProperties,
     parseBatteryGet: parseBatteryGet,
     withMpris: withMpris,
+    parseNotificationIds: parseNotificationIds,
+    notificationRow: notificationRow,
+    withNotification: withNotification,
+    withoutNotification: withoutNotification,
+    clearNotifications: clearNotifications,
+    sortNotifications: sortNotifications,
     cloneMap: cloneMap,
     mapValues: mapValues,
     groupState: groupState,

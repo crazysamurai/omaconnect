@@ -1,0 +1,6 @@
+s "WhatsApp"
+s "Decathlon India"
+s "Proudly forged in India, designed to perform anywhere.\360\237\222\252"
+s "/tmp/kdeconnect_samurai/09a841e3731fdd7ee3941bc39b713703"
+b true
+b true

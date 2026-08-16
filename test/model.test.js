@@ -66,6 +66,72 @@ test("parseMonitorRecord maps mprisremote changes to a refresh trigger", () => {
   }])
 })
 
+test("parseMonitorRecord maps notification lifecycle signals", () => {
+  const events = Model.splitRecords(fixture("monitor-notifications.txt")).map(Model.parseMonitorRecord)
+  assert.deepEqual(events, [
+    {
+      kind: "notificationPosted",
+      deviceId: "6af4e27ac77842aaa9c4b298873b05f6",
+      notificationId: "5"
+    },
+    {
+      kind: "notificationUpdated",
+      deviceId: "6af4e27ac77842aaa9c4b298873b05f6",
+      notificationId: "5"
+    },
+    {
+      kind: "notificationRemoved",
+      deviceId: "6af4e27ac77842aaa9c4b298873b05f6",
+      notificationId: "2"
+    },
+    {
+      kind: "allNotificationsRemoved",
+      deviceId: "6af4e27ac77842aaa9c4b298873b05f6"
+    }
+  ])
+})
+
+test("parseNotificationIds reads the activeNotifications reply", () => {
+  assert.deepEqual(
+    Model.parseNotificationIds(fixture("notifications-active.txt")),
+    ["5", "4", "3", "2"]
+  )
+})
+
+test("parseGetProperties reads a notification object", () => {
+  const props = Model.parseGetProperties(fixture("notification-props.txt"),
+    ["appName", "title", "text", "iconPath", "hasIcon", "dismissable"])
+  assert.equal(props.appName, "WhatsApp")
+  assert.equal(props.title, "Decathlon India")
+  assert.ok(props.text.startsWith("Proudly forged in India"))
+  assert.equal(props.hasIcon, true)
+  assert.equal(props.dismissable, true)
+  assert.equal(props.iconPath, "/tmp/kdeconnect_samurai/09a841e3731fdd7ee3941bc39b713703")
+})
+
+test("withNotification adds newest rows at the front and updates in place", () => {
+  let state = Model.withNotification({}, "d1", "2", { appName: "A", title: "t2", text: "", iconPath: "", hasIcon: false, dismissable: true })
+  state = Model.withNotification(state, "d1", "5", { appName: "A", title: "t5", text: "", iconPath: "", hasIcon: false, dismissable: true })
+  assert.deepEqual(state.d1.map((r) => r.id), ["5", "2"])
+  state = Model.withNotification(state, "d1", "5", { appName: "A", title: "t5b", text: "y", iconPath: "", hasIcon: false, dismissable: true })
+  assert.equal(state.d1[0].title, "t5b")
+  assert.deepEqual(state.d1.map((r) => r.id), ["5", "2"])
+})
+
+test("withoutNotification and clearNotifications drop rows", () => {
+  let state = Model.withNotification({}, "d1", "2", {})
+  state = Model.withNotification(state, "d1", "5", {})
+  state = Model.withoutNotification(state, "d1", "2")
+  assert.deepEqual(state.d1.map((r) => r.id), ["5"])
+  state = Model.clearNotifications(state, "d1")
+  assert.deepEqual(state.d1, [])
+})
+
+test("sortNotifications orders by descending numeric id", () => {
+  const sorted = Model.sortNotifications([{ id: "3" }, { id: "5" }, { id: "2" }])
+  assert.deepEqual(sorted.map((r) => r.id), ["5", "3", "2"])
+})
+
 test("parseDeviceList parses a single reachable device", () => {
   const rows = Model.parseDeviceList(fixture("devicelist-single.txt"))
   assert.equal(rows.length, 1)

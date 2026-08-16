@@ -86,6 +86,18 @@ Panel {
       root.fetchMpris(event.deviceId)
       return
     }
+    if (event.kind === "notificationPosted" || event.kind === "notificationUpdated") {
+      root.fetchNotification(event.deviceId, event.notificationId)
+      return
+    }
+    if (event.kind === "notificationRemoved") {
+      notifications = Model.withoutNotification(notifications, event.deviceId, event.notificationId)
+      return
+    }
+    if (event.kind === "allNotificationsRemoved") {
+      notifications = Model.clearNotifications(notifications, event.deviceId)
+      return
+    }
     devices = Model.reduceDeviceState(devices, event)
     // Daemon-level signals carry no device id; they mean "the device set may
     // have changed", so nudge a poll instead of trying to decode them.
@@ -217,6 +229,118 @@ Panel {
       "busctl", "--user", "call", "org.kde.kdeconnect",
       "/modules/kdeconnect/devices/" + id + "/mprisremote",
       "org.kde.kdeconnect.device.mprisremote", "sendAction", "s", action
+    ])
+  }
+
+  // -------------------------------------------------------- notifications
+
+  // Active phone notifications, deviceId -> array of notification rows. Kept
+  // apart from the device rows so the 30s poll cannot wipe them (same
+  // isolation as mpris). Fed by activeNotifications() on detail open plus the
+  // monitor's posted/removed signals; the render-side sort keeps them newest
+  // first by kdeconnect's incrementing notification ids.
+  property var notifications: ({})
+
+  readonly property var selectedNotifications: selectedDeviceId
+    ? Model.sortNotifications(notifications[selectedDeviceId]) : []
+
+  property bool notificationsFocused: false
+  property int notificationIndex: 0
+
+  Process {
+    id: notifListProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.applyActiveNotifications(String(text || ""))
+    }
+  }
+
+  property string notifListDeviceId: ""
+
+  function fetchActiveNotifications(deviceId) {
+    if (!deviceId) return
+    notifListDeviceId = deviceId
+    notifListProc.command = [
+      "busctl", "--user", "call", "org.kde.kdeconnect",
+      "/modules/kdeconnect/devices/" + deviceId + "/notifications",
+      "org.kde.kdeconnect.device.notifications", "activeNotifications"
+    ]
+    if (!notifListProc.running) notifListProc.running = true
+  }
+
+  function applyActiveNotifications(raw) {
+    var deviceId = notifListDeviceId
+    if (!deviceId) return
+    var ids = Model.parseNotificationIds(raw)
+    notifications = Model.clearNotifications(notifications, deviceId)
+    for (var i = 0; i < ids.length; i++)
+      root.fetchNotification(deviceId, ids[i])
+  }
+
+  // One Process is reused for every per-notification property fetch; posted
+  // notifications can burst (group chats), so jobs are serialised through a
+  // queue instead of racing each other on the shared process.
+  Process {
+    id: notifPropProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: function(text) {
+        root.applyNotificationProps(String(text || ""))
+        root.notifBusy = false
+        root.notifPump()
+      }
+    }
+    onExited: function(code, status) {
+      root.notifBusy = false
+      root.notifPump()
+    }
+  }
+
+  property var notifQueue: []
+  property bool notifBusy: false
+  property string notifDeviceId: ""
+  property string notifId: ""
+
+  function fetchNotification(deviceId, id) {
+    if (!deviceId || !id) return
+    notifQueue = notifQueue.concat([{ deviceId: deviceId, id: id }])
+    root.notifPump()
+  }
+
+  function notifPump() {
+    if (notifBusy || notifQueue.length === 0) return
+    var job = notifQueue[0]
+    notifQueue = notifQueue.slice(1)
+    notifBusy = true
+    notifDeviceId = job.deviceId
+    notifId = job.id
+    notifPropProc.command = [
+      "busctl", "--user", "get-property", "org.kde.kdeconnect",
+      "/modules/kdeconnect/devices/" + job.deviceId + "/notifications/" + job.id,
+      "org.kde.kdeconnect.device.notifications.notification",
+      "appName", "title", "text", "iconPath", "hasIcon", "dismissable"
+    ]
+    if (!notifPropProc.running) notifPropProc.running = true
+  }
+
+  function applyNotificationProps(raw) {
+    var deviceId = notifDeviceId
+    var id = notifId
+    if (!deviceId || !id) return
+    var parsed = Model.parseGetProperties(raw,
+      ["appName", "title", "text", "iconPath", "hasIcon", "dismissable"])
+    if (parsed.appName === undefined && parsed.title === undefined && parsed.text === undefined) return
+    notifications = Model.withNotification(notifications, deviceId, id, parsed)
+  }
+
+  // Dismissing reaches the phone's notification object; the phone answers
+  // with notificationRemoved, which the monitor turns into a list drop.
+  function dismissNotification(deviceId, id) {
+    if (!deviceId || !id) return
+    Quickshell.execDetached([
+      "busctl", "--user", "call", "org.kde.kdeconnect",
+      "/modules/kdeconnect/devices/" + deviceId + "/notifications/" + id,
+      "org.kde.kdeconnect.device.notifications.notification", "dismiss"
     ])
   }
 
@@ -483,12 +607,17 @@ Panel {
     selectedDeviceId = deviceId
     detailIndex = 0
     cursorActive = true
+    notificationsFocused = false
+    notificationIndex = 0
     root.fetchMpris(deviceId)
+    root.fetchActiveNotifications(deviceId)
   }
 
   function backToList() {
     selectedDeviceId = ""
     cursorActive = true
+    notificationsFocused = false
+    notificationIndex = 0
   }
 
   // ------------------------------------------------------- detail model
@@ -523,6 +652,11 @@ Panel {
 
   function activateCursor() {
     if (selectedDeviceId !== "") {
+      if (notificationsFocused) {
+        var notif = selectedNotifications[notificationIndex]
+        if (notif) root.dismissNotification(selectedDeviceId, notif.id)
+        return
+      }
       var action = detailActions[detailIndex]
       if (action) runDetailAction(action.id)
       return
@@ -533,12 +667,33 @@ Panel {
 
   function moveDetailCursor(dx, dy) {
     if (dx !== 0 && dy !== 0) return
+    if (selectedNotifications.length === 0) notificationsFocused = false
+
+    if (notificationsFocused) {
+      if (dy > 0) {
+        if (notificationIndex < selectedNotifications.length - 1) notificationIndex++
+      } else if (dy < 0) {
+        if (notificationIndex === 0) {
+          notificationsFocused = false
+          detailIndex = detailActions.length - 1
+        } else notificationIndex--
+      }
+      return
+    }
+
     var stride = 2
     if (dx !== 0) {
       var col = detailIndex % stride
       if ((dx > 0 && col === stride - 1) || (dx < 0 && col === 0)) return
       detailIndex = Math.max(0, Math.min(detailActions.length - 1, detailIndex + dx))
     } else if (dy !== 0) {
+      var lastRow = Math.floor((detailActions.length - 1) / stride)
+      var currentRow = Math.floor(detailIndex / stride)
+      if (dy > 0 && currentRow === lastRow && selectedNotifications.length > 0) {
+        notificationsFocused = true
+        notificationIndex = 0
+        return
+      }
       detailIndex = Math.max(0, Math.min(detailActions.length - 1, detailIndex + dy * stride))
     }
   }
@@ -568,6 +723,14 @@ Panel {
 
   onVisibleSectionsChanged: clampCursor()
   onSelectedDeviceChanged: if (!selectedDevice) backToList()
+  onSelectedNotificationsChanged: {
+    if (selectedNotifications.length === 0) {
+      notificationsFocused = false
+      notificationIndex = 0
+    } else if (notificationIndex > selectedNotifications.length - 1) {
+      notificationIndex = selectedNotifications.length - 1
+    }
+  }
 
   IpcHandler {
     target: "samurai.omaconnect"
@@ -615,6 +778,11 @@ Panel {
       }
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onDeleteRequested: if (root.cursorActive && root.selectedDeviceId !== "") {
+        if (root.notificationsFocused) {
+          var notif = root.selectedNotifications[root.notificationIndex]
+          if (notif) root.dismissNotification(root.selectedDeviceId, notif.id)
+          return
+        }
         root.unpairDevice(root.selectedDeviceId)
         root.backToList()
       }
@@ -826,7 +994,7 @@ Panel {
               spacing: Style.space(12)
 
               PanelActionButton {
-                iconText: "󰓄" // nf-md-skip_previous
+                iconText: "󰒮" // nf-md-skip_previous
                 bordered: true
                 foreground: root.bar.foreground
                 hoverColor: root.bar.foreground
@@ -836,7 +1004,7 @@ Panel {
               }
 
               PanelActionButton {
-                iconText: root.mprisIsPlaying ? "" : "" // nf-fa-pause / nf-fa-play
+                iconText: root.mprisIsPlaying ? "" : "" // nf-fa-pause / nf-fa-play
                 bordered: true
                 foreground: root.bar.foreground
                 hoverColor: root.bar.foreground
@@ -846,13 +1014,61 @@ Panel {
               }
 
               PanelActionButton {
-                iconText: "󰓃" // nf-md-skip_next
+                iconText: "󰒭" // nf-md-skip_next
                 bordered: true
                 foreground: root.bar.foreground
                 hoverColor: root.bar.foreground
                 fontFamily: root.bar.fontFamily
                 fontSize: Style.font.iconLarge
                 onClicked: root.mprisControl("Next")
+              }
+            }
+
+            PanelSeparator {
+              foreground: root.bar.foreground
+            }
+
+            PanelSectionHeader {
+              text: "Notifications"
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+            }
+
+            Text {
+              visible: root.selectedNotifications.length === 0
+              text: "No notifications"
+              color: Qt.darker(root.bar.foreground, 1.3)
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              elide: Text.ElideRight
+              width: parent.width
+            }
+
+            ListView {
+              id: notifListView
+              visible: root.selectedNotifications.length > 0
+              width: parent.width
+              height: Math.min(contentHeight, Style.space(400))
+              spacing: Style.space(6)
+              clip: true
+              boundsBehavior: Flickable.StopAtBounds
+              interactive: contentHeight > height
+
+              ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+              model: root.selectedNotifications
+              currentIndex: root.notificationsFocused ? root.notificationIndex : -1
+              onCurrentIndexChanged: if (currentIndex >= 0) Qt.callLater(keepNotifVisible)
+              function keepNotifVisible() {
+                if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
+              }
+
+              delegate: NotificationRow {
+                required property var modelData
+                required property int index
+                width: ListView.view.width
+                rowIndex: index
+                notification: modelData
               }
             }
           }
@@ -1134,6 +1350,7 @@ Panel {
 
       onContainsMouseChanged: if (containsMouse) {
         root.cursorActive = true
+        root.notificationsFocused = false
         root.detailIndex = act.rowIndex
       }
 
@@ -1170,6 +1387,145 @@ Panel {
         anchors.leftMargin: Style.space(6)
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ notification row
+
+  // One phone notification: app icon + app name up top, then sender — message
+  // underneath, with a dismiss button that appears on hover/selection. The
+  // cross calls dismiss() on the phone's notification object; the phone's
+  // removal signal drops the row from the list.
+  component NotificationRow: CursorSurface {
+    id: notif
+    required property var notification
+    required property int rowIndex
+
+    readonly property bool rowSelected: root.cursorActive && root.selectedDeviceId !== ""
+      && root.notificationsFocused && root.notificationIndex === rowIndex
+
+    hasCursor: rowSelected
+    bordered: true
+    foreground: root.bar.foreground
+    fill: root.hoverFill
+    currentFill: root.selectedFill
+
+    implicitHeight: rowContent.implicitHeight + Style.spacing.rowPaddingX
+
+    MouseArea {
+      id: notifMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+
+      onContainsMouseChanged: if (containsMouse) {
+        root.cursorActive = true
+        root.notificationsFocused = true
+        root.notificationIndex = notif.rowIndex
+      }
+    }
+
+    Item {
+      id: rowContent
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.leftMargin: Style.space(10)
+      anchors.rightMargin: Style.space(10)
+      implicitHeight: Math.max(notifIcon.implicitHeight, info.implicitHeight, dismissBtn.implicitHeight)
+
+      Rectangle {
+        id: notifIcon
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+        width: Style.space(32)
+        height: Style.space(32)
+        radius: Style.space(8)
+        clip: true
+        color: Style.hoverFillFor(root.bar.foreground, Color.accent)
+
+        Image {
+          id: notifImage
+          anchors.fill: parent
+          fillMode: Image.PreserveAspectFit
+          smooth: true
+          source: notif.notification && notif.notification.hasIcon ? notif.notification.iconPath : ""
+          visible: source !== ""
+        }
+
+        Text {
+          anchors.centerIn: parent
+          visible: !notifImage.visible
+          text: "󰂚" // nf-md-bell
+          color: Qt.darker(root.bar.foreground, 1.3)
+          font.family: root.bar.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+      }
+
+      Column {
+        id: info
+        spacing: Style.space(1)
+        anchors.left: notifIcon.right
+        anchors.leftMargin: Style.space(10)
+        anchors.right: dismissBtn.visible ? dismissBtn.left : parent.right
+        anchors.rightMargin: Style.space(8)
+        anchors.verticalCenter: parent.verticalCenter
+
+        Text {
+          text: notif.notification ? notif.notification.appName : ""
+          color: Qt.darker(root.bar.foreground, 1.3)
+          font.family: root.bar.fontFamily
+          font.pixelSize: Style.font.caption
+          elide: Text.ElideRight
+          width: parent.width
+        }
+
+        Row {
+          width: parent.width
+          spacing: Style.space(4)
+
+          Text {
+            id: senderText
+            text: notif.notification ? notif.notification.title : ""
+            color: root.bar.foreground
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.body
+            font.bold: true
+            elide: Text.ElideRight
+            width: Math.min(implicitWidth, parent.width * 0.5)
+          }
+
+          Text {
+            text: notif.notification ? notif.notification.text : ""
+            color: Qt.darker(root.bar.foreground, 1.3)
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.body
+            elide: Text.ElideRight
+            width: parent.width - senderText.width - parent.spacing
+          }
+        }
+      }
+
+      Row {
+        id: dismissBtn
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Style.space(4)
+        visible: notifMouse.containsMouse || notif.rowSelected
+
+        PanelActionButton {
+          iconText: "󰅖" // nf-md-close
+          tooltipText: "Dismiss"
+          foreground: root.bar.foreground
+          hoverColor: root.bar.foreground
+          fontFamily: root.bar.fontFamily
+          onClicked: {
+            var id = notif.notification ? notif.notification.id : ""
+            root.dismissNotification(root.selectedDeviceId, id)
+          }
+        }
       }
     }
   }

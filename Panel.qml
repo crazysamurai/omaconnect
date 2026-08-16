@@ -109,6 +109,7 @@ Panel {
 
   Process {
     id: pollProc
+    command: ["kdeconnect-cli", "--list-devices"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.applyPoll(String(text || ""))
